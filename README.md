@@ -1,42 +1,46 @@
-# sv
+# wuchale bug repro — adding a new locale crashes `npx wuchale`
 
-Everything you need to build a Svelte project, powered by [`sv`](https://github.com/sveltejs/cli).
+## Bug description
 
-## Creating a project
+When a new locale is added to `wuchale.config.js` after catalogs have already been generated for the existing locales, running `npx wuchale` crashes with a `TypeError` because the new locale has no `.po` file yet and the loader tries to read `msgstr` from `undefined`.
 
-If you're seeing this, you've probably already done this step. Congrats!
+## Steps to reproduce
 
-```sh
-# create a new project
-npx sv create my-app
+This repo already has catalogs generated for `["en", "es"]` (see `src/locales/`). The config has been updated to add a third locale `"pt"`.
+
+```bash
+pnpm install
+npx wuchale   # 💥 crashes
 ```
 
-To recreate this project with the same configuration:
+### Expected behaviour
 
-```sh
-# recreate this project
-pnpm dlx sv@0.12.8 create --template minimal --no-types --install pnpm .
+`npx wuchale` should treat the new locale as having empty translations and generate a fresh `pt.po` file, the same way it does on first run.
+
+### Actual behaviour
+
+```
+TypeError: Cannot read properties of undefined (reading 'msgstr')
 ```
 
-## Developing
+The crash happens in `POFile.load()` (`dist/pofile.js`) when it iterates over all configured locales to build the translations map. For the new locale there is no `.po` file yet, so `poIs.get(loc)` returns `undefined`, and the subsequent `poi.msgstr` access throws.
 
-Once you've created a project and installed dependencies with `npm install` (or `pnpm install` or `yarn`), start a development server:
+## Root cause (pointer)
 
-```sh
-npm run dev
+`dist/pofile.js`, inside `POFile.load()`, the inner loop that builds `item.translations`:
 
-# or start the server and open the app in a new browser tab
-npm run dev -- --open
+```js
+for (const loc of this.opts.locales) {
+    const poi = poIs.get(loc);   // undefined for a brand-new locale
+    item.translations.set(loc, poi.msgstr);  // 💥 TypeError
+    ...
+}
 ```
 
-## Building
+A `null`-check / fallback to an empty `PO.Item` for missing locales would fix it.
 
-To create a production version of your app:
+## Environment
 
-```sh
-npm run build
-```
-
-You can preview the production build with `npm run preview`.
-
-> To deploy your app, you may need to install an [adapter](https://svelte.dev/docs/kit/adapters) for your target environment.
+- `wuchale` 0.21.2
+- `@wuchale/svelte` 0.19.1
+- SvelteKit 2.x / Svelte 5.x
